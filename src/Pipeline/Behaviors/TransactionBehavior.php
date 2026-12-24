@@ -45,7 +45,7 @@ class TransactionBehavior implements PipelineBehaviorInterface
             ->connection(is_string($connection) ? $connection : null)
             ->transaction(
                 fn(): mixed => $next($command),
-                is_int($attempts) && $attempts > 0 ? $attempts : 1,
+                is_numeric($attempts) ? max(1, (int) $attempts) : 1,
             );
     }
 

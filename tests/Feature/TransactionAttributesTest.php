@@ -105,4 +105,12 @@ final class TransactionAttributesTest extends TestCase
             $this->app->make(CommandBus::class)->dispatch(new PlainChildCommand()),
         );
     }
+
+    #[Test]
+    public function attempts_read_from_the_environment_as_a_string_are_honoured(): void
+    {
+        config(['cqrs.transactions.attempts' => '3']);
+
+        $this->assertSame(2, $this->app->make(CommandBus::class)->dispatch(new NotRetriedCommand()));
+    }
 }
