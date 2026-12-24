@@ -12,7 +12,7 @@ use TheCorps\LaravelCqrs\Contracts\Interfaces\Commands\CommandInterface;
 
 /**
  * Lists every command and query of the application with its handler and
- * validator, and fails when one of them cannot be resolved.
+ * validator, and fails when one of them cannot be loaded or resolved.
  *
  * Useful in CI to catch a missing or misspelled handler before it reaches
  * production.
@@ -34,18 +34,37 @@ class ListMessagesCommand extends Command
             'Query' => [QueryInterface::class, MetadataResolver::forQueries($conventions)],
         ];
 
+        $directories = $this->directories();
+        $missing = array_filter($directories, static fn(string $directory): bool => !is_dir($directory));
+
+        if ($missing !== []) {
+            foreach ($missing as $directory) {
+                $this->components->error("[{$directory}] is not a directory.");
+            }
+
+            return self::FAILURE;
+        }
+
         $rows = [];
         $errors = [];
 
-        foreach (ClassFinder::in($this->directories()) as $class) {
-            try {
-                if (!class_exists($class)) {
-                    continue;
+        foreach (ClassFinder::locate($directories) as $class => $path) {
+            $problem = $this->loadingProblem($class, $path);
+
+            if ($problem !== null) {
+                $type = $this->declaredType($class, $path);
+
+                if ($type === null) {
+                    $this->components->warn("Skipped a class that cannot be loaded. {$problem}");
+                } else {
+                    $rows[] = [$type, $class, '<fg=red>error</>', '-'];
+                    $errors[] = $problem;
                 }
-            } catch (Throwable) {
+
                 continue;
             }
 
+            /** @var class-string $class */
             $reflection = new ReflectionClass($class);
 
             if ($reflection->isAbstract()) {
@@ -81,6 +100,30 @@ class ListMessagesCommand extends Command
         }
 
         return $errors === [] ? self::SUCCESS : self::FAILURE;
+    }
+
+    /**
+     * Loads a class and returns why it cannot be loaded, or null when it can.
+     */
+    private function loadingProblem(string $class, string $path): ?string
+    {
+        try {
+            return class_exists($class) ? null : "[{$class}] declared in [{$path}] is not found by the autoloader.";
+        } catch (Throwable $exception) {
+            return "[{$class}] declared in [{$path}]: {$exception->getMessage()}";
+        }
+    }
+
+    /**
+     * Reads from the source whether a class that cannot be loaded declares itself
+     * a command or a query. Returns null when it declares neither.
+     */
+    private function declaredType(string $class, string $path): ?string
+    {
+        $code = (string) file_get_contents($path);
+        $declaration = '/\bclass\s+' . preg_quote(class_basename($class), '/') . '\b[^{]*\bimplements\b[^{]*\b(Command|Query)Interface\b/';
+
+        return preg_match($declaration, $code, $matches) === 1 ? $matches[1] : null;
     }
 
     /**
