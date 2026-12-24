@@ -21,6 +21,17 @@ final class NoTransactionCommand implements CommandInterface {}
 #[Transactional(connection: 'secondary')]
 final class SecondaryConnectionCommand implements CommandInterface {}
 
+#[CommandHandler(TransactionLevelHandler::class)]
+#[WithoutTransaction]
+class WithoutTransactionParentCommand implements CommandInterface {}
+
+/** Declares its own transaction, so the parent's opt-out does not apply. */
+#[Transactional(connection: 'secondary')]
+final class TransactionalChildCommand extends WithoutTransactionParentCommand {}
+
+/** Declares nothing, so the parent's opt-out is inherited. */
+final class PlainChildCommand extends WithoutTransactionParentCommand {}
+
 final class TransactionLevelHandler implements CommandHandlerInterface
 {
     /** @return array{default: int, secondary: int} */

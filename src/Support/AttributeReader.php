@@ -26,11 +26,29 @@ final class AttributeReader
      */
     public static function first(object|string $class, string $attributeClass): ?object
     {
+        return self::nearest($class, [$attributeClass]);
+    }
+
+    /**
+     * Returns whichever of the given attributes is declared closest to the class.
+     *
+     * The class itself is searched first, then each parent in turn. When one class
+     * declares several of the attributes, the order of the list decides.
+     *
+     * @template T of object
+     *
+     * @param object|class-string   $class            The object or class name to inspect.
+     * @param list<class-string<T>> $attributeClasses The attributes to look for, in order of precedence.
+     *
+     * @return T|null
+     */
+    public static function nearest(object|string $class, array $attributeClasses): ?object
+    {
         $className = is_object($class) ? $class::class : $class;
-        $key = $className . '|' . $attributeClass;
+        $key = $className . '|' . implode('|', $attributeClasses);
 
         if (!array_key_exists($key, self::$cache)) {
-            self::$cache[$key] = self::find($className, $attributeClass);
+            self::$cache[$key] = self::find($className, $attributeClasses);
         }
 
         /** @var T|null */
@@ -48,18 +66,20 @@ final class AttributeReader
     /**
      * @template T of object
      *
-     * @param class-string    $className
-     * @param class-string<T> $attributeClass
+     * @param class-string          $className
+     * @param list<class-string<T>> $attributeClasses
      *
      * @return T|null
      */
-    private static function find(string $className, string $attributeClass): ?object
+    private static function find(string $className, array $attributeClasses): ?object
     {
         for ($reflection = new ReflectionClass($className); $reflection !== false; $reflection = $reflection->getParentClass()) {
-            $attributes = $reflection->getAttributes($attributeClass);
+            foreach ($attributeClasses as $attributeClass) {
+                $attributes = $reflection->getAttributes($attributeClass);
 
-            if ($attributes !== []) {
-                return $attributes[0]->newInstance();
+                if ($attributes !== []) {
+                    return $attributes[0]->newInstance();
+                }
             }
         }
 
