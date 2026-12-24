@@ -7,12 +7,17 @@ use PHPUnit\Framework\Attributes\Test;
 use TheCorps\LaravelCqrs\Bus\QueryBus;
 use TheCorps\LaravelCqrs\Bus\CommandBus;
 use TheCorps\LaravelCqrs\Tests\TestCase;
+use TheCorps\LaravelCqrs\Tests\Fixtures\PinPostCommand;
 use TheCorps\LaravelCqrs\Tests\Fixtures\ExplicitCommand;
 use TheCorps\LaravelCqrs\Tests\Fixtures\CountUsersQuery;
 use TheCorps\LaravelCqrs\Tests\Fixtures\UnmarkedCommand;
+use TheCorps\LaravelCqrs\Tests\Fixtures\PublishPostHandler;
+use TheCorps\LaravelCqrs\Tests\Fixtures\PublishPostCommand;
 use TheCorps\LaravelCqrs\Tests\Fixtures\ArchiveUserCommand;
 use TheCorps\LaravelCqrs\Exceptions\MissingHandlerException;
 use TheCorps\LaravelCqrs\Tests\Fixtures\RegisterUserCommand;
+use TheCorps\LaravelCqrs\Tests\Fixtures\PublishPostValidator;
+use TheCorps\LaravelCqrs\Exceptions\InvalidValidatorException;
 
 final class ConventionsTest extends TestCase
 {
@@ -67,5 +72,27 @@ final class ConventionsTest extends TestCase
         $this->expectExceptionMessage('No #[CommandHandler] attribute found on [' . RegisterUserCommand::class . '] or its parent classes.');
 
         $this->app->make(CommandBus::class)->dispatch(new RegisterUserCommand());
+    }
+
+    #[Test]
+    public function a_validator_without_the_interface_stops_the_command_instead_of_being_skipped(): void
+    {
+        PublishPostHandler::$calls = 0;
+
+        try {
+            $this->app->make(CommandBus::class)->dispatch(new PublishPostCommand());
+            $this->fail('An InvalidValidatorException was expected.');
+        } catch (InvalidValidatorException $exception) {
+            $this->assertStringContainsString(PublishPostValidator::class, $exception->getMessage());
+            $this->assertStringContainsString('ValidatesCommandInterface', $exception->getMessage());
+        }
+
+        $this->assertSame(0, PublishPostHandler::$calls);
+    }
+
+    #[Test]
+    public function a_class_named_like_a_validator_without_a_validate_method_is_unrelated(): void
+    {
+        $this->assertSame('pinned', $this->app->make(CommandBus::class)->dispatch(new PinPostCommand()));
     }
 }

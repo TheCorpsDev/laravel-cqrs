@@ -238,7 +238,7 @@ final class SendNewsletterCommand implements CommandInterface { ... }
 final class SettleLedgerCommand implements CommandInterface { ... }
 ```
 
-Options left unset fall back to `cqrs.transactions` (`connection` defaults to the default connection, `attempts` to `1`). Both attributes are inherited by subclasses.
+Options left unset fall back to `cqrs.transactions` (`connection` defaults to the default connection, `attempts` to `1`). Both attributes are inherited by subclasses, and the one declared closest to the command wins.
 
 > **Note:** Never add `TransactionBehavior` to the query pipeline. Read-only queries do not need transactions.
 
@@ -255,6 +255,10 @@ Options left unset fall back to `cqrs.transactions` (`connection` defaults to th
 ```
 
 Every entry carries the fully qualified class name in its context (`class`). The `completed` and `failed` entries also carry `duration_ms`, and the `failed` entry carries the exception class (`exception`) and message (`error`).
+
+For a database error, `error` holds the SQLSTATE code, the connection and the SQL with its placeholders, never the values bound to the query. Values written directly into raw SQL, and the messages of other exceptions, are logged as they are: keep secrets out of them.
+
+> **Note:** Laravel's own exception handler still logs the full database message, values included. On Laravel 13 you can mask the values there too by adding `'mask_bindings_in_exception_messages' => true` to each connection in `config/database.php`. The driver part of the message can still repeat a value, as in `Duplicate entry 'jane@example.com'`.
 
 By default it uses the application's default log channel, at `debug` level for dispatch and completion and at `warning` level for failures. All three settings are configurable:
 
@@ -305,7 +309,7 @@ A command or query without a handler attribute is handled by the class named aft
 | `CreateUserCommand` | `CreateUserCommandHandler` or `CreateUserHandler` | `CreateUserCommandValidator` or `CreateUserValidator` |
 | `GetUserQuery` | `GetUserQueryHandler` or `GetUserHandler` | `GetUserQueryValidator` or `GetUserValidator` |
 
-A class found this way is used only if it implements the matching interface (`CommandHandlerInterface`, `ValidatesCommandInterface`, and the query equivalents). Attributes always win, and validators are looked up by name only for messages that declare no handler attribute, so existing commands never start running an undeclared validator. Set `'conventions' => false` in `config/cqrs.php` to require attributes everywhere.
+A class found this way is used only if it implements the matching interface (`CommandHandlerInterface`, `ValidatesCommandInterface`, and the query equivalents). Attributes always win, and validators are looked up by name only for messages that declare no handler attribute, so existing commands never start running an undeclared validator. A class that has the name of the validator and a `validate()` method but not the interface throws an `InvalidValidatorException`, so a command never runs unvalidated by mistake. Set `'conventions' => false` in `config/cqrs.php` to require attributes everywhere.
 
 ---
 
@@ -333,7 +337,14 @@ Event::listen(function (CommandHandled $event) {
 });
 ```
 
-Events nobody listens to are not even created, so they cost about a microsecond per dispatch. Set `'events' => false` to turn them off. `CommandFailed` is fired before the exception is re-thrown.
+Events nobody listens to are not even created, so they cost about a microsecond per dispatch. Set `'events' => false` to turn them off. `CommandFailed` is fired before the exception is re-thrown; if one of its listeners throws, that second exception is reported and the original one is re-thrown.
+
+`CommandHandled` is fired after the pipeline has finished, so the command's own transaction is already committed. If a listener throws, `dispatch()` throws too even though the changes were saved: queue the listener, or catch its errors, when it must not affect the caller. A command dispatched inside another command is still within the outer transaction.
+
+> **Sensitive data:** events carry the whole command or query, and `CommandHandled` / `QueryHandled` also carry the result. If a command holds a password or a token:
+>
+> - a queued listener writes it to the queue storage in clear text. Add Laravel's `ShouldBeEncrypted` interface to the listener, or do the work in a synchronous one;
+> - tools that listen to every event may store it. In Laravel Telescope, add `'TheCorps\LaravelCqrs\Events\*'` to the `ignore` list of `EventWatcher`.
 
 ---
 
@@ -378,7 +389,7 @@ To test a handler, dispatch through the real bus so validation and the transacti
 | --- | --- |
 | `make:cqrs-command Billing/CreateInvoice [--validator] [--force]` | Creates the command and its handler (and validator) in `app/Domain/Billing/Commands/CreateInvoice/` |
 | `make:cqrs-query Billing/GetInvoice [--validator] [--force]` | Creates the query and its handler (and validator) in `app/Domain/Billing/Queries/GetInvoice/` |
-| `cqrs:list [--path=app]` | Lists every command and query with its handler and validator; exits with an error if one cannot be resolved, which makes it useful in CI |
+| `cqrs:list [--path=app]` | Lists every command and query with its handler and validator; exits with an error if one cannot be loaded or resolved, or if a `--path` does not exist, which makes it useful in CI |
 | `cqrs:install-agent-rules` | Installs the coding-agent rules (see below) |
 
 Generated classes are named `{UseCase}Command`, `{UseCase}Query`, `{UseCase}Handler` and `{UseCase}Validator`. Change the root namespace with `cqrs.generators.namespace` (default `Domain`, under the application namespace), and customise the generated code with:
@@ -459,6 +470,8 @@ class AuditedValidationBehavior extends ValidationBehavior
     }
 }
 ```
+
+Behaviors are created once and live as long as the bus. In a queue worker that means many jobs, so do not inject anything tied to one request or job, such as the current user, the request or a `scoped()` binding: read it inside `handle()` instead.
 
 The pipeline is built once per bus instance and reused. Changes to `cqrs.command_pipeline` or `cqrs.query_pipeline` made at runtime apply only before the bus is first resolved.
 
@@ -623,6 +636,12 @@ composer analyse   # PHPStan, level max
 ```
 
 The test suite runs on GitHub Actions against every supported combination of PHP and Laravel.
+
+---
+
+## Security
+
+To report a vulnerability, follow the [security policy](SECURITY.md). Please do not open a public issue.
 
 ---
 

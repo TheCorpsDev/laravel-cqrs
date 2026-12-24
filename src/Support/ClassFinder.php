@@ -20,6 +20,16 @@ final class ClassFinder
      */
     public static function in(array $directories): array
     {
+        return array_keys(self::locate($directories));
+    }
+
+    /**
+     * @param list<string> $directories Directories to scan recursively.
+     *
+     * @return array<string, string> File paths keyed by fully qualified class name, sorted by class name.
+     */
+    public static function locate(array $directories): array
+    {
         $classes = [];
 
         foreach ($directories as $directory) {
@@ -36,14 +46,13 @@ final class ClassFinder
                     $code = file_get_contents($file->getPathname());
 
                     if ($code !== false) {
-                        array_push($classes, ...self::inCode($code));
+                        $classes += array_fill_keys(self::inCode($code), $file->getPathname());
                     }
                 }
             }
         }
 
-        $classes = array_values(array_unique($classes));
-        sort($classes);
+        ksort($classes);
 
         return $classes;
     }

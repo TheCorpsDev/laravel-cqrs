@@ -64,6 +64,8 @@ return [
     |   level — PSR-3 level for the "dispatched" and "completed" entries
     |   failure_level — PSR-3 level for the "failed" entry
     |
+    | Database errors are logged without the values bound to the query.
+    |
     | PSR-3 levels: debug, info, notice, warning, error, critical, alert, emergency
     |
     */
@@ -81,7 +83,8 @@ return [
     |
     | Defaults for the transaction TransactionBehavior opens around a command.
     | A command can override them with #[Transactional(connection, attempts)]
-    | or skip the transaction entirely with #[WithoutTransaction].
+    | or skip the transaction entirely with #[WithoutTransaction]. The attribute
+    | declared closest to the command wins over an inherited one.
     |
     |   connection — database connection name (null = default connection)
     |   attempts — how many times to run the command when a deadlock occurs
@@ -100,7 +103,8 @@ return [
     |
     | When enabled, the buses fire CommandDispatching, CommandHandled and
     | CommandFailed (and their Query counterparts) around every dispatch.
-    | Events without listeners cost almost nothing.
+    | Events without listeners cost almost nothing. They carry the whole message:
+    | encrypt queued listeners when a message may hold secrets.
     |
     */
 
@@ -116,7 +120,8 @@ return [
     | named after it: CreateUserCommand → CreateUserCommandHandler or
     | CreateUserHandler. Its validator, if any, is found the same way. Classes
     | found by convention must implement the matching handler or validator
-    | interface. Attributes always take precedence.
+    | interface; a validator without it throws instead of being skipped.
+    | Attributes always take precedence.
     |
     */
 

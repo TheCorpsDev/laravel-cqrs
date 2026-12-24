@@ -238,7 +238,7 @@ final class SendNewsletterCommand implements CommandInterface { ... }
 final class SettleLedgerCommand implements CommandInterface { ... }
 ```
 
-Le opzioni non indicate usano `cqrs.transactions` (`connection` è la connessione di default, `attempts` vale `1`). Entrambi gli attributi vengono ereditati dalle sottoclassi.
+Le opzioni non indicate usano `cqrs.transactions` (`connection` è la connessione di default, `attempts` vale `1`). Entrambi gli attributi vengono ereditati dalle sottoclassi, e vale quello dichiarato più vicino al command.
 
 > **Nota:** Non aggiungere mai `TransactionBehavior` alla query pipeline. Le query read-only non necessitano di transazioni.
 
@@ -255,6 +255,10 @@ Le opzioni non indicate usano `cqrs.transactions` (`connection` è la connession
 ```
 
 Ogni riga porta nel contesto il nome completo della classe (`class`). Le righe `completed` e `failed` portano anche `duration_ms`, e la riga `failed` porta la classe dell'eccezione (`exception`) e il messaggio (`error`).
+
+Per un errore del database, `error` contiene il codice SQLSTATE, la connessione e l'SQL con i segnaposto, mai i valori collegati alla query. I valori scritti direttamente nell'SQL e i messaggi delle altre eccezioni vengono registrati così come sono: non metterci dati segreti.
+
+> **Nota:** Il gestore delle eccezioni di Laravel continua a registrare il messaggio completo del database, valori compresi. Con Laravel 13 puoi mascherarli anche lì aggiungendo `'mask_bindings_in_exception_messages' => true` a ogni connessione in `config/database.php`. La parte di messaggio scritta dal driver può comunque ripetere un valore, come in `Duplicate entry 'jane@example.com'`.
 
 Di default usa il canale di log predefinito dell'applicazione, a livello `debug` per invio e completamento e a livello `warning` per i fallimenti. Tutte e tre le impostazioni sono configurabili:
 
@@ -305,7 +309,7 @@ Un command o una query senza attributo handler viene gestito dalla classe che po
 | `CreateUserCommand` | `CreateUserCommandHandler` o `CreateUserHandler` | `CreateUserCommandValidator` o `CreateUserValidator` |
 | `GetUserQuery` | `GetUserQueryHandler` o `GetUserHandler` | `GetUserQueryValidator` o `GetUserValidator` |
 
-Una classe trovata così viene usata solo se implementa l'interfaccia corrispondente (`CommandHandlerInterface`, `ValidatesCommandInterface` e gli equivalenti per le query). Gli attributi hanno sempre la precedenza, e i validator vengono cercati per nome solo per i messaggi che non dichiarano un attributo handler: i command esistenti non iniziano mai a eseguire un validator non dichiarato. Imposta `'conventions' => false` in `config/cqrs.php` per rendere gli attributi obbligatori.
+Una classe trovata così viene usata solo se implementa l'interfaccia corrispondente (`CommandHandlerInterface`, `ValidatesCommandInterface` e gli equivalenti per le query). Gli attributi hanno sempre la precedenza, e i validator vengono cercati per nome solo per i messaggi che non dichiarano un attributo handler: i command esistenti non iniziano mai a eseguire un validator non dichiarato. Una classe che ha il nome del validator e un metodo `validate()`, ma non l'interfaccia, lancia una `InvalidValidatorException`: un command non viene mai eseguito senza validazione per errore. Imposta `'conventions' => false` in `config/cqrs.php` per rendere gli attributi obbligatori.
 
 ---
 
@@ -333,7 +337,14 @@ Event::listen(function (CommandHandled $event) {
 });
 ```
 
-Gli eventi senza listener non vengono nemmeno creati, quindi costano circa un microsecondo per dispatch. Imposta `'events' => false` per disattivarli. `CommandFailed` viene lanciato prima che l'eccezione sia rilanciata.
+Gli eventi senza listener non vengono nemmeno creati, quindi costano circa un microsecondo per dispatch. Imposta `'events' => false` per disattivarli. `CommandFailed` viene lanciato prima che l'eccezione sia rilanciata; se un suo listener lancia a sua volta un'eccezione, questa viene segnalata a Laravel e viene rilanciata quella originale.
+
+`CommandHandled` viene lanciato quando la pipeline è terminata, quindi la transazione del command è già confermata. Se un listener lancia un'eccezione, anche `dispatch()` la lancia, pur avendo salvato le modifiche: metti il listener in coda, o gestisci i suoi errori, quando non deve influire su chi ha inviato il command. Un command inviato dentro un altro command si trova ancora nella transazione esterna.
+
+> **Dati sensibili:** gli eventi portano l'intero command o l'intera query, e `CommandHandled` / `QueryHandled` anche il risultato. Se un command contiene una password o un token:
+>
+> - un listener in coda lo scrive in chiaro nello storage della coda. Aggiungi al listener l'interfaccia `ShouldBeEncrypted` di Laravel, oppure usa un listener sincrono;
+> - gli strumenti che ascoltano tutti gli eventi possono salvarlo. In Laravel Telescope, aggiungi `'TheCorps\LaravelCqrs\Events\*'` alla lista `ignore` di `EventWatcher`.
 
 ---
 
@@ -378,7 +389,7 @@ Per testare un handler, invia il messaggio con il bus reale, così validazione e
 | --- | --- |
 | `make:cqrs-command Billing/CreateInvoice [--validator] [--force]` | Crea il command e il suo handler (e validator) in `app/Domain/Billing/Commands/CreateInvoice/` |
 | `make:cqrs-query Billing/GetInvoice [--validator] [--force]` | Crea la query e il suo handler (e validator) in `app/Domain/Billing/Queries/GetInvoice/` |
-| `cqrs:list [--path=app]` | Elenca ogni command e query con handler e validator; esce con errore se uno non si risolve, quindi è utile in CI |
+| `cqrs:list [--path=app]` | Elenca ogni command e query con handler e validator; esce con errore se uno non si carica o non si risolve, o se un `--path` non esiste, quindi è utile in CI |
 | `cqrs:install-agent-rules` | Installa le regole per i coding agent (vedi sotto) |
 
 Le classi generate si chiamano `{UseCase}Command`, `{UseCase}Query`, `{UseCase}Handler` e `{UseCase}Validator`. Il namespace radice si cambia con `cqrs.generators.namespace` (default `Domain`, sotto il namespace dell'applicazione); il codice generato si personalizza con:
@@ -459,6 +470,8 @@ class AuditedValidationBehavior extends ValidationBehavior
     }
 }
 ```
+
+I behavior vengono creati una sola volta e vivono quanto il bus. In un worker di coda significa per molti job, quindi non iniettare nulla di legato a una singola richiesta o a un singolo job, come l'utente corrente, la request o un binding `scoped()`: leggilo dentro `handle()`.
 
 La pipeline viene costruita una sola volta per istanza del bus e poi riutilizzata. Le modifiche a `cqrs.command_pipeline` o `cqrs.query_pipeline` fatte a runtime valgono solo prima che il bus venga risolto la prima volta.
 
@@ -623,6 +636,12 @@ composer analyse   # PHPStan, livello max
 ```
 
 La suite di test gira su GitHub Actions per ogni combinazione supportata di PHP e Laravel.
+
+---
+
+## Sicurezza
+
+Per segnalare una vulnerabilità, segui la [policy di sicurezza](SECURITY.md). Non aprire una issue pubblica.
 
 ---
 

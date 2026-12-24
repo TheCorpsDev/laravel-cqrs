@@ -3,7 +3,9 @@
 namespace TheCorps\LaravelCqrs\Tests\Feature;
 
 use DomainException;
+use RuntimeException;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use PHPUnit\Framework\Attributes\Test;
 use TheCorps\LaravelCqrs\Bus\QueryBus;
 use TheCorps\LaravelCqrs\Bus\CommandBus;
@@ -81,5 +83,23 @@ final class EventsTest extends TestCase
 
         Event::assertNotDispatched(CommandDispatching::class);
         Event::assertNotDispatched(CommandHandled::class);
+    }
+
+    #[Test]
+    public function a_failing_listener_is_reported_and_does_not_hide_the_original_exception(): void
+    {
+        Exceptions::fake();
+        Event::listen(CommandFailed::class, function (): void {
+            throw new RuntimeException('The listener failed.');
+        });
+
+        try {
+            $this->app->make(CommandBus::class)->dispatch(new FailingCommand());
+            $this->fail('A DomainException was expected.');
+        } catch (DomainException $exception) {
+            $this->assertSame('Boom.', $exception->getMessage());
+        }
+
+        Exceptions::assertReported(fn(RuntimeException $exception): bool => $exception->getMessage() === 'The listener failed.');
     }
 }

@@ -171,6 +171,73 @@ final class GeneratorCommandsTest extends TestCase
             ->assertExitCode(Command::FAILURE);
     }
 
+    #[Test]
+    public function cqrs_list_fails_when_a_directory_does_not_exist(): void
+    {
+        $this->artisan('cqrs:list', ['--path' => ['app', 'missing']])
+            ->expectsOutputToContain('is not a directory.')
+            ->assertExitCode(Command::FAILURE);
+    }
+
+    #[Test]
+    public function cqrs_list_fails_when_a_command_is_not_autoloadable(): void
+    {
+        // The namespace does not match the directory, as after a bad move.
+        $this->writeClass('Moved/LostCommand.php', <<<'PHP'
+            namespace App\Elsewhere;
+
+            use TheCorps\LaravelCqrs\Contracts\Interfaces\Commands\CommandInterface;
+
+            final class LostCommand implements CommandInterface {}
+            PHP);
+
+        $this->artisan('cqrs:list')
+            ->expectsOutputToContain('[App\\Elsewhere\\LostCommand]')
+            ->assertExitCode(Command::FAILURE);
+    }
+
+    #[Test]
+    public function cqrs_list_fails_when_loading_a_query_throws(): void
+    {
+        $this->writeClass('Broken/BrokenQuery.php', <<<'PHP'
+            namespace App\Broken;
+
+            use TheCorps\LaravelCqrs\Contracts\Interfaces\Queries\QueryInterface;
+
+            final class BrokenQuery extends MissingBaseQuery implements QueryInterface {}
+            PHP);
+
+        $this->artisan('cqrs:list')
+            ->expectsOutputToContain('[App\\Broken\\BrokenQuery]')
+            ->assertExitCode(Command::FAILURE);
+    }
+
+    #[Test]
+    public function cqrs_list_only_warns_about_other_classes_that_cannot_be_loaded(): void
+    {
+        // Typical of a class extending a package installed only in development.
+        $this->writeClass('Providers/DevOnlyProvider.php', <<<'PHP'
+            namespace App\Providers;
+
+            final class DevOnlyProvider extends \Vendor\NotInstalled\Provider {}
+            PHP);
+
+        $this->artisan('cqrs:list')
+            ->expectsOutputToContain('Skipped a class that cannot be loaded.')
+            ->assertExitCode(Command::SUCCESS);
+    }
+
+    private function writeClass(string $file, string $code): void
+    {
+        $path = $this->projectPath . '/app/' . $file;
+
+        if (!is_dir(dirname($path))) {
+            mkdir(dirname($path), 0755, true);
+        }
+
+        file_put_contents($path, "<?php\n\n{$code}\n");
+    }
+
     private function deleteDirectory(string $path): void
     {
         if (is_link($path) || is_file($path)) {

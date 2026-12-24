@@ -16,8 +16,9 @@ use TheCorps\LaravelCqrs\Contracts\Interfaces\Pipeline\PipelineBehaviorInterface
  * This behavior should only be included in the command pipeline, not the query pipeline.
  *
  * A command can skip the transaction with #[WithoutTransaction], or choose the
- * connection and the number of deadlock retries with #[Transactional]. The
- * defaults come from cqrs.transactions.
+ * connection and the number of deadlock retries with #[Transactional]. Both are
+ * inherited, and the attribute declared closest to the command wins. The defaults
+ * come from cqrs.transactions.
  */
 class TransactionBehavior implements PipelineBehaviorInterface
 {
@@ -31,11 +32,11 @@ class TransactionBehavior implements PipelineBehaviorInterface
      */
     public function handle(object $command, Closure $next): mixed
     {
-        if (AttributeReader::first($command, WithoutTransaction::class) !== null) {
+        $options = AttributeReader::nearest($command, [WithoutTransaction::class, Transactional::class]);
+
+        if ($options instanceof WithoutTransaction) {
             return $next($command);
         }
-
-        $options = AttributeReader::first($command, Transactional::class);
 
         $connection = $options->connection ?? $this->config('connection');
         $attempts = $options->attempts ?? $this->config('attempts');
@@ -44,7 +45,7 @@ class TransactionBehavior implements PipelineBehaviorInterface
             ->connection(is_string($connection) ? $connection : null)
             ->transaction(
                 fn(): mixed => $next($command),
-                is_int($attempts) && $attempts > 0 ? $attempts : 1,
+                is_numeric($attempts) ? max(1, (int) $attempts) : 1,
             );
     }
 

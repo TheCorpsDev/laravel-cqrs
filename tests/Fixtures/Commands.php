@@ -2,7 +2,9 @@
 
 namespace TheCorps\LaravelCqrs\Tests\Fixtures;
 
+use PDOException;
 use DomainException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use TheCorps\LaravelCqrs\Facades\CommandBus;
@@ -48,6 +50,44 @@ final class CreateNoteValidator implements ValidatesCommandInterface
         if ($command instanceof CreateNoteCommand && $command->body === '') {
             throw ValidationException::withMessages(['body' => 'The body is required.']);
         }
+    }
+}
+
+/** Inserts into a table with a unique e-mail, to provoke a database error. */
+#[CommandHandler(SignUpHandler::class)]
+final class SignUpCommand implements CommandInterface
+{
+    public function __construct(
+        public readonly string $email,
+        public readonly string $password,
+    ) {}
+}
+
+final class SignUpHandler implements CommandHandlerInterface
+{
+    public function handle(SignUpCommand $command): void
+    {
+        DB::table('accounts')->insert(['email' => $command->email, 'password' => $command->password]);
+    }
+}
+
+/** Hits a deadlock inside a transaction opened by the handler itself. */
+#[CommandHandler(NestedDeadlockHandler::class)]
+final class NestedDeadlockCommand implements CommandInterface
+{
+    public function __construct(public readonly string $secret) {}
+}
+
+final class NestedDeadlockHandler implements CommandHandlerInterface
+{
+    public function handle(NestedDeadlockCommand $command): void
+    {
+        DB::transaction(static fn() => throw new QueryException(
+            'testing',
+            'update accounts set password = ?',
+            [$command->secret],
+            new PDOException('Deadlock found when trying to get lock'),
+        ));
     }
 }
 
