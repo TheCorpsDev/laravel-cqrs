@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-24
+
+### Security
+
+- A validator found by naming convention that has a `validate()` method but does not implement `ValidatesCommandInterface` / `ValidatesQueryInterface` now throws `InvalidValidatorException`. It was silently ignored, so the message ran without validation. Messages that declare their handler with an attribute are not affected.
+- `LoggingBehavior` no longer writes the values bound to a query when a command fails with a database error, including the `DeadlockException` Laravel throws from nested transactions. The `error` context holds the SQLSTATE code, the connection and the SQL with placeholders.
+
+### Fixed
+
+- The transaction attribute declared closest to the command wins. `#[Transactional]` on a command whose parent declares `#[WithoutTransaction]` was ignored, and the command ran without a transaction.
+- A listener of `CommandFailed` or `QueryFailed` that throws is reported and no longer replaces the original exception.
+- `cqrs.transactions.attempts` accepts numeric strings, as returned by `env()`. They were ignored and the command ran once.
+- `cqrs:list` fails when a `--path` does not exist and when a command or query cannot be loaded, and warns about other classes it cannot load. It used to skip them and succeed.
+
+### Added
+
+- Security policy (`SECURITY.md`).
+- Documentation on sensitive data in events and queued listeners, listeners that throw, and request-scoped services in custom behaviors.
+- PHP 8.6 in the test matrix.
+
 ## [1.3.0] - 2026-11-13
 
 ### Added
@@ -57,6 +77,7 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 - Initial release.
 
+[1.3.1]: https://github.com/TheCorpsDev/laravel-cqrs/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/TheCorpsDev/laravel-cqrs/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/TheCorpsDev/laravel-cqrs/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/TheCorpsDev/laravel-cqrs/compare/v1.0.0...v1.1.0
