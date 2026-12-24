@@ -34,7 +34,8 @@ abstract class Bus
     /**
      * Sends the message through the pipeline, firing the given events around it.
      *
-     * Events without listeners are not even instantiated.
+     * Events without listeners are not even instantiated. A listener of the failed
+     * event that throws is reported and does not replace the original exception.
      *
      * @param object                                               $message     The command or query.
      * @param class-string<CommandDispatching|QueryDispatching>    $dispatching Event fired before the pipeline.
@@ -63,7 +64,11 @@ abstract class Bus
             $result = $this->pipeline->handle($message);
         } catch (Throwable $exception) {
             if ($this->shouldFire($events, $failed)) {
-                $events->dispatch(new $failed($message, $exception, $this->elapsedMilliseconds($startedAt)));
+                try {
+                    $events->dispatch(new $failed($message, $exception, $this->elapsedMilliseconds($startedAt)));
+                } catch (Throwable $listenerException) {
+                    report($listenerException);
+                }
             }
 
             throw $exception;
