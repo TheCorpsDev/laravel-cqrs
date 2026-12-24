@@ -6,6 +6,7 @@ use Closure;
 use Throwable;
 use Psr\Log\LoggerInterface;
 use Illuminate\Log\LogManager;
+use Illuminate\Database\QueryException;
 use TheCorps\LaravelCqrs\Contracts\Interfaces\Pipeline\PipelineBehaviorInterface;
 
 /**
@@ -17,6 +18,9 @@ use TheCorps\LaravelCqrs\Contracts\Interfaces\Pipeline\PipelineBehaviorInterface
  * Every entry carries the fully qualified class name in its context; completion and
  * failure entries also carry the duration in milliseconds. Failures are logged and
  * the exception is re-thrown untouched, so Laravel's exception handler still reports it.
+ *
+ * The message of a database error is logged without the values bound to the query,
+ * which may be personal data or secrets.
  */
 class LoggingBehavior implements PipelineBehaviorInterface
 {
@@ -46,7 +50,7 @@ class LoggingBehavior implements PipelineBehaviorInterface
             $this->logger()->log($this->level('failure_level', 'warning'), "[CQRS] {$name} failed", $context + [
                 'duration_ms' => $this->elapsedMilliseconds($startedAt),
                 'exception' => $exception::class,
-                'error' => $exception->getMessage(),
+                'error' => $this->errorMessage($exception),
             ]);
 
             throw $exception;
@@ -57,6 +61,48 @@ class LoggingBehavior implements PipelineBehaviorInterface
         ]);
 
         return $result;
+    }
+
+    /**
+     * Returns the message to log for an exception, without the values of a query.
+     *
+     * A QueryException message contains the SQL with its values filled in, and the
+     * driver error in front of it may repeat them ("Duplicate entry 'a@example.com'").
+     * Other exceptions may repeat that message: Laravel does so in the
+     * DeadlockException thrown from a nested transaction.
+     *
+     * @param Throwable $exception The exception thrown by the pipeline.
+     *
+     * @return string
+     */
+    private function errorMessage(Throwable $exception): string
+    {
+        $message = $exception->getMessage();
+
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof QueryException) {
+                $message = str_replace($cause->getMessage(), $this->describeQueryError($cause), $message);
+            }
+        }
+
+        return $message;
+    }
+
+    /**
+     * Describes a database error by its code, connection and SQL with placeholders.
+     *
+     * @param QueryException $exception The database error.
+     *
+     * @return string
+     */
+    private function describeQueryError(QueryException $exception): string
+    {
+        return sprintf(
+            'SQLSTATE[%s] (Connection: %s, SQL: %s)',
+            $exception->getCode(),
+            $exception->getConnectionName(),
+            $exception->getSql(),
+        );
     }
 
     /**
