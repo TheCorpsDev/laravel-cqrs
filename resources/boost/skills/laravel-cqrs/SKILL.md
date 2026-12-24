@@ -64,7 +64,7 @@ final class CreateInvoiceCommand implements CommandInterface
 - Queries use `QueryInterface`, `#[QueryHandler(...)]` and `#[QueryValidator(...)]` from the `Queries` namespaces.
 - Declare the handler's return type with `@implements CommandInterface<T>` / `@implements QueryInterface<T>` so `dispatch()` is typed at every call site.
 - Attributes are inherited: a class extending a base command uses the base handler unless it declares its own.
-- Without a handler attribute, the handler is found by name in the same namespace (`CreateInvoiceCommand` → `CreateInvoiceCommandHandler` or `CreateInvoiceHandler`, which must implement the handler interface), and so is the validator. Follow the project: if its messages declare attributes, declare them too.
+- Without a handler attribute, the handler is found by name in the same namespace (`CreateInvoiceCommand` → `CreateInvoiceCommandHandler` or `CreateInvoiceHandler`, which must implement the handler interface), and so is the validator (`CreateInvoiceCommandValidator` or `CreateInvoiceValidator`; without the validator interface the bus throws). Follow the project: if its messages declare attributes, declare them too.
 
 ## Handlers and validators
 
@@ -79,8 +79,9 @@ final class CreateInvoiceCommand implements CommandInterface
 - Dispatch commands only with `CommandBus::dispatch(...)` and queries only with `QueryBus::dispatch(...)`: the facades in `TheCorps\LaravelCqrs\Facades`, or inject `CommandBusInterface` / `QueryBusInterface` from `TheCorps\LaravelCqrs\Contracts\Interfaces\Bus`. Never call a handler directly.
 - `dispatch()` returns whatever the handler returns.
 - Every command runs inside `DB::transaction()` by default; an exception in the handler rolls back all its writes.
-- Add `#[WithoutTransaction]` to a command that does no database work or manages its own transactions, and `#[Transactional(connection: '...', attempts: 3)]` to choose the connection or retry on deadlock (namespace `TheCorps\LaravelCqrs\Contracts\Attributes\Transactions`).
+- Add `#[WithoutTransaction]` to a command that does no database work or manages its own transactions, and `#[Transactional(connection: '...', attempts: 3)]` to choose the connection or retry on deadlock (namespace `TheCorps\LaravelCqrs\Contracts\Attributes\Transactions`). Both are inherited; the one closest to the command wins.
 - For cross-cutting reactions (metrics, auditing), listen to `CommandHandled` / `CommandFailed` / `QueryHandled` / `QueryFailed` from `TheCorps\LaravelCqrs\Events` instead of adding code to handlers.
+- Events carry the whole message and result. A queued listener that may receive passwords, tokens or personal data must implement `ShouldBeEncrypted`. Do not log `$event->message` as a whole.
 
 ## Pipeline
 
@@ -88,13 +89,14 @@ final class CreateInvoiceCommand implements CommandInterface
 - `HandlerExecutionBehavior` must stay last in both pipelines; without it the bus throws `InvalidPipelineException`.
 - `TransactionBehavior` belongs only in the command pipeline.
 - A custom behavior implements `PipelineBehaviorInterface::handle(object $command, Closure $next): mixed`, calls `$next($command)` and returns its result. It is resolved from the container on first use, so constructor injection works. A constructor parameter typed `MetadataResolver` receives the resolver of its pipeline.
+- Behaviors live as long as the bus, which in a queue worker spans many jobs. Read the current user, the request and `scoped()` services inside `handle()`, never from the constructor.
 
 ## Errors you may see
 
 All extend `TheCorps\LaravelCqrs\Exceptions\CqrsException`:
 
 - `MissingHandlerException`: the class has no `#[CommandHandler]` / `#[QueryHandler]` and no handler is found by naming convention.
-- `InvalidHandlerException` / `InvalidValidatorException`: the declared class does not exist or lacks `handle()` / `validate()`.
+- `InvalidHandlerException` / `InvalidValidatorException`: the declared class does not exist or lacks `handle()` / `validate()`, or a validator found by name does not implement the validator interface.
 - `InvalidPipelineException`: a pipeline entry is not a behavior, or nothing handled the message.
 
 ## Testing
