@@ -87,3 +87,42 @@ final class CountUsersHandler implements QueryHandlerInterface
         return 42;
     }
 }
+
+/** The class named like its validator has validate() but not the interface. */
+final class PublishPostCommand implements CommandInterface {}
+
+final class PublishPostHandler implements CommandHandlerInterface
+{
+    public static int $calls = 0;
+
+    public function handle(PublishPostCommand $command): string
+    {
+        self::$calls++;
+
+        return 'published';
+    }
+}
+
+final class PublishPostValidator
+{
+    public function validate(object $command): void {}
+}
+
+/** The class named like its validator has no validate() method: it is unrelated. */
+final class PinPostCommand implements CommandInterface {}
+
+final class PinPostHandler implements CommandHandlerInterface
+{
+    public function handle(PinPostCommand $command): string
+    {
+        return 'pinned';
+    }
+}
+
+final class PinPostValidator
+{
+    public function passes(): bool
+    {
+        return false;
+    }
+}

@@ -24,4 +24,14 @@ final class InvalidValidatorException extends CqrsException
             $message::class,
         ));
     }
+
+    public static function missingInterface(object $message, string $validatorClass, string $interface): self
+    {
+        return new self(sprintf(
+            'The class [%s] is named like the validator of [%s] and has a validate() method, but does not implement %s. Implement the interface, or rename the class if it is not a CQRS validator.',
+            $validatorClass,
+            $message::class,
+            $interface,
+        ));
+    }
 }

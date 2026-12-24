@@ -23,7 +23,9 @@ use TheCorps\LaravelCqrs\Contracts\Interfaces\Commands\ValidatesCommandInterface
  * attribute, they are looked up by name in the same namespace instead:
  * CreateUserCommand → CreateUserCommandHandler or CreateUserHandler, and
  * CreateUserCommandValidator or CreateUserValidator. A class found by convention
- * is used only if it implements the matching handler or validator interface.
+ * is used only if it implements the matching handler or validator interface. A
+ * validator missing its interface is an error, so validation is never skipped
+ * without notice.
  *
  * Results are cached statically for the lifetime of the process.
  */
@@ -99,7 +101,8 @@ class MetadataResolver
      *
      * @return string|null
      *
-     * @throws InvalidValidatorException When the declared validator does not exist or has no validate() method.
+     * @throws InvalidValidatorException When the declared validator does not exist or has no validate() method,
+     *                                   or the one found by convention does not implement the validator interface.
      */
     public function getValidatorClass(object $command): ?string
     {
@@ -154,6 +157,10 @@ class MetadataResolver
         // start running a validator they did not declare.
         if ($validatorClass === null && $byConvention) {
             $validatorClass = $this->findByConvention($command, 'Validator', $this->validatorInterface);
+
+            if ($validatorClass === null) {
+                $this->rejectValidatorWithoutInterface($command);
+            }
         }
 
         if ($validatorClass !== null) {
@@ -187,21 +194,56 @@ class MetadataResolver
             return null;
         }
 
-        $class = $command::class;
-        $candidates = [$class . $suffix];
-
-        foreach (['Command', 'Query'] as $messageSuffix) {
-            if (str_ends_with($class, $messageSuffix)) {
-                $candidates[] = substr($class, 0, -strlen($messageSuffix)) . $suffix;
-            }
-        }
-
-        foreach ($candidates as $candidate) {
+        foreach ($this->conventionalNames($command, $suffix) as $candidate) {
             if (class_exists($candidate) && is_subclass_of($candidate, $interface)) {
                 return $candidate;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Fails when a class named after the message looks like its validator but does
+     * not implement the validator interface. Ignoring it would run the message
+     * without validation. Classes without a validate() method are unrelated.
+     *
+     * @param object $command The command or query.
+     *
+     * @throws InvalidValidatorException
+     */
+    private function rejectValidatorWithoutInterface(object $command): void
+    {
+        if ($this->validatorInterface === null) {
+            return;
+        }
+
+        foreach ($this->conventionalNames($command, 'Validator') as $candidate) {
+            if (class_exists($candidate) && method_exists($candidate, 'validate')) {
+                throw InvalidValidatorException::missingInterface($command, $candidate, $this->validatorInterface);
+            }
+        }
+    }
+
+    /**
+     * Returns the class names the conventions associate with a message.
+     *
+     * @param object $command The command or query.
+     * @param string $suffix  "Handler" or "Validator".
+     *
+     * @return list<string>
+     */
+    private function conventionalNames(object $command, string $suffix): array
+    {
+        $class = $command::class;
+        $names = [$class . $suffix];
+
+        foreach (['Command', 'Query'] as $messageSuffix) {
+            if (str_ends_with($class, $messageSuffix)) {
+                $names[] = substr($class, 0, -strlen($messageSuffix)) . $suffix;
+            }
+        }
+
+        return $names;
     }
 }
